@@ -16,6 +16,7 @@ import {
   getArciumEnv,
   getCompDefAccOffset,
   RescueCipher,
+  deserializeLE,
   getMXEPublicKey,
   getMXEAccAddress,
   getMempoolAccAddress,
@@ -58,9 +59,9 @@ async function main() {
     description: "Private order matching — bid/ask encrypted, matched in MXE without price disclosure",
   });
 
-  const privKey = x25519.utils.randomPrivateKey();
+  const privKey = x25519.utils.randomSecretKey();
   const pubKey = x25519.getPublicKey(privKey);
-  const mxePubKey = await getMXEPublicKey(conn, arciumEnv.arciumClusterOffset);
+  const mxePubKey = await getMXEPublicKey(provider, PROGRAM_ID);
 
   // Simulate order book: buyer bids 80, seller asks 75 → match
   const bid = Math.floor(Math.random() * 50) + 70;  // 70-120
@@ -72,23 +73,22 @@ async function main() {
     note: `Actual values (bid=${bid}, ask=${ask}) never sent to chain in plaintext`,
   });
 
-  const nonce = BigInt("0x" + randomBytes(16).toString("hex"));
+  const nonce = randomBytes(16);
   const sharedSecret = x25519.getSharedSecret(privKey, mxePubKey);
   const cipher = new RescueCipher(sharedSecret);
-  const enc_bid = cipher.encrypt([BigInt(bid)], nonce);
-  const enc_ask = cipher.encrypt([BigInt(ask)], nonce + 1n);
+  const ciphertext = cipher.encrypt([BigInt(bid), BigInt(ask)], nonce);
 
-  const computationOffset = BigInt("0x" + randomBytes(8).toString("hex"));
+  const computationOffset = new anchor.BN(randomBytes(8), "hex");
   const clusterOffset = arciumEnv.arciumClusterOffset;
 
   try {
     const sig = await program.methods
       .matchOrder(
         computationOffset,
-        Array.from(enc_bid[0]),
-        Array.from(enc_ask[0]),
+        Array.from(ciphertext[0]),
+        Array.from(ciphertext[1]),
         Array.from(pubKey),
-        nonce
+        new anchor.BN(deserializeLE(nonce).toString())
       )
       .accountsPartial({
         payer: owner.publicKey,
